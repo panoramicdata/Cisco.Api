@@ -36,7 +36,7 @@ internal static class TokenAcquisition
 
 				logger.LogTrace("{HttpResponseMessage}", httpResponseMessage);
 			}
-			catch (Exception ex) when (HandlerSupport.IsTransientException(ex))
+			catch (Exception ex) when (HandlerSupport.IsTransientException(ex) && !cancellationToken.IsCancellationRequested)
 			{
 				attemptCount++;
 				await RetryTransientAsync(logger, options, ex, attemptCount, cancellationToken).ConfigureAwait(false);
