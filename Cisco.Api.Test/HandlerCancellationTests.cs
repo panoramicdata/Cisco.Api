@@ -67,12 +67,13 @@ public class HandlerCancellationTests
 	public async Task StandardHandler_DroppedConnection_IsStillRetried()
 	{
 		using var server = new LocalServer();
+		using var dropping = new DroppingServer();
 		using var client = StandardClient(server, TimeSpan.FromSeconds(10));
 
-		using var response = await client.GetAsync("flaky", TestContext.Current.CancellationToken);
+		using var response = await client.GetAsync(dropping.Uri, TestContext.Current.CancellationToken);
 
 		response.StatusCode.Should().Be(HttpStatusCode.OK);
-		server.FlakyCount.Should().Be(2);
+		dropping.RequestCount.Should().Be(2);
 	}
 
 	/// <summary>
@@ -98,12 +99,13 @@ public class HandlerCancellationTests
 	public async Task UmbrellaHandler_DroppedConnection_IsStillRetried()
 	{
 		using var server = new LocalServer();
+		using var dropping = new DroppingServer();
 		using var client = UmbrellaClient(server, TimeSpan.FromSeconds(10));
 
-		using var response = await client.GetAsync("flaky", TestContext.Current.CancellationToken);
+		using var response = await client.GetAsync(dropping.Uri, TestContext.Current.CancellationToken);
 
 		response.StatusCode.Should().Be(HttpStatusCode.OK);
-		server.FlakyCount.Should().Be(2);
+		dropping.RequestCount.Should().Be(2);
 	}
 
 	private static HttpClient StandardClient(LocalServer server, TimeSpan timeout)
@@ -132,13 +134,12 @@ public class HandlerCancellationTests
 		RetryDelay = TimeSpan.FromMilliseconds(200),
 	};
 
-	/// <summary>A token endpoint, an endpoint that never answers, and one that drops its first connection.</summary>
+	/// <summary>A token endpoint and an endpoint that never answers.</summary>
 	private sealed class LocalServer : IDisposable
 	{
 		private readonly HttpListener _listener = new();
 		private readonly CancellationTokenSource _stop = new();
 		private int _hangCount;
-		private int _flakyCount;
 
 		public LocalServer()
 		{
@@ -151,8 +152,6 @@ public class HandlerCancellationTests
 		public Uri BaseUri { get; }
 
 		public int HangCount => Volatile.Read(ref _hangCount);
-
-		public int FlakyCount => Volatile.Read(ref _flakyCount);
 
 		public void Dispose()
 		{
@@ -200,17 +199,6 @@ public class HandlerCancellationTests
 					await Task.WhenAny(Task.Delay(System.Threading.Timeout.Infinite, _stop.Token)).ConfigureAwait(false);
 					context.Response.Abort();
 					break;
-				case "/flaky":
-					if (Interlocked.Increment(ref _flakyCount) == 1)
-					{
-						context.Response.Abort();
-					}
-					else
-					{
-						await WriteAsync(context, "ok").ConfigureAwait(false);
-					}
-
-					break;
 				default:
 					context.Response.StatusCode = (int)HttpStatusCode.NotFound;
 					context.Response.Close();
@@ -225,6 +213,79 @@ public class HandlerCancellationTests
 			context.Response.ContentLength64 = bytes.Length;
 			await context.Response.OutputStream.WriteAsync(bytes).ConfigureAwait(false);
 			context.Response.Close();
+		}
+	}
+
+	/// <summary>
+	/// Closes its first connection without answering and answers later ones with 200. Raw TCP, because HttpListener's
+	/// Response.Abort still sends a response on Linux.
+	/// </summary>
+	private sealed class DroppingServer : IDisposable
+	{
+		private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+		private int _requestCount;
+
+		public DroppingServer()
+		{
+			_listener.Start();
+			Uri = new Uri($"http://127.0.0.1:{((IPEndPoint)_listener.LocalEndpoint).Port}/flaky");
+			_ = Task.Run(AcceptLoopAsync);
+		}
+
+		public Uri Uri { get; }
+
+		public int RequestCount => Volatile.Read(ref _requestCount);
+
+		public void Dispose() => _listener.Stop();
+
+		private async Task AcceptLoopAsync()
+		{
+			while (true)
+			{
+				TcpClient client;
+				try
+				{
+					client = await _listener.AcceptTcpClientAsync().ConfigureAwait(false);
+				}
+				catch (Exception ex) when (ex is ObjectDisposedException or SocketException or InvalidOperationException)
+				{
+					return;
+				}
+
+				_ = Task.Run(() => HandleAsync(client));
+			}
+		}
+
+		private async Task HandleAsync(TcpClient client)
+		{
+			using (client)
+			{
+				var stream = client.GetStream();
+				await ReadRequestHeadAsync(stream).ConfigureAwait(false);
+				if (Interlocked.Increment(ref _requestCount) == 1)
+				{
+					return;
+				}
+
+				var bytes = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+				await stream.WriteAsync(bytes).ConfigureAwait(false);
+			}
+		}
+
+		private static async Task ReadRequestHeadAsync(NetworkStream stream)
+		{
+			var buffer = new byte[4096];
+			var head = new StringBuilder();
+			while (!head.ToString().Contains("\r\n\r\n", StringComparison.Ordinal))
+			{
+				var read = await stream.ReadAsync(buffer).ConfigureAwait(false);
+				if (read == 0)
+				{
+					return;
+				}
+
+				head.Append(Encoding.ASCII.GetString(buffer, 0, read));
+			}
 		}
 	}
 }
