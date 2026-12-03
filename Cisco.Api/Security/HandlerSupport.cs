@@ -30,6 +30,35 @@ internal static class HandlerSupport
 			?? throw new FormatException("Unable to deserialize access token response");
 	}
 
+	internal const int QuotedBodyLength = 300;
+
+	/// <summary>The token response, or null when the body is not a JSON object, such as an HTML error page.</summary>
+	internal static AccessTokenResponse? TryDeserializeTokenResponse(string contents)
+	{
+		if (!contents.TrimStart().StartsWith('{'))
+		{
+			return null;
+		}
+
+		try
+		{
+			return JsonConvert.DeserializeObject<AccessTokenResponse>(contents);
+		}
+		catch (JsonException)
+		{
+			return null;
+		}
+	}
+
+	/// <summary>The status, content type and start of a response body, whitespace collapsed, for an error message.</summary>
+	internal static string DescribeNonJsonResponse(HttpResponseMessage response, string contents)
+	{
+		var collapsed = string.Join(' ', contents.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+		var quoted = collapsed.Length > QuotedBodyLength ? collapsed[..QuotedBodyLength] + "..." : collapsed;
+		var mediaType = response.Content.Headers.ContentType?.MediaType ?? "no content type";
+		return $"HTTP {(int)response.StatusCode} ({mediaType}): {quoted}";
+	}
+
 	internal static string BuildErrorMessage(string error, string? description)
 		=> description is { Length: > 0 } ? $"{error}: {description}" : error;
 

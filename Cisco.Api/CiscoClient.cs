@@ -120,19 +120,9 @@ public class CiscoClient : IDisposable
 		ArgumentNullException.ThrowIfNull(options);
 		ValidateOptions(options);
 
-		/////////////////////////////
-		// Some of the following APIs expect "application/json" as the content type:
-		// Enterprise Agreement and Smart Accounts And Licensing, even for GET requests with no body.
-		var alternativeOptionsWithContentTypeAsJson = new CiscoClientOptions
-		{
-			ClientId = options.ClientId,
-			ClientSecret = options.ClientSecret,
-			HttpClientTimeoutSeconds = options.HttpClientTimeoutSeconds,
-			// IMPORTANT: EA API requires application/json content type
-			// for all requests, regardless of whether there is a body or not
-			ReadOnlySource = options,
-			UseJsonContentType = true
-		};
+		// Enterprise Agreement and Smart Accounts And Licensing expect "application/json" as the content type,
+		// even for GET requests with no body.
+		var alternativeOptionsWithContentTypeAsJson = WithJsonContentType(options);
 
 		_restHttpClient = CreateAuthenticatedHttpClient("https://id.cisco.com/oauth2/default/v1/token", "https://apix.cisco.com/", options);
 		var restEnterpriseAgreementClient = CreateAuthenticatedHttpClient("https://id.cisco.com/oauth2/default/v1/token", "https://swapi.cisco.com/services/api/enterprise-agreements", alternativeOptionsWithContentTypeAsJson);
@@ -184,6 +174,28 @@ public class CiscoClient : IDisposable
 			throw new ArgumentException("Options ClientSecret must be set", nameof(options));
 		}
 	}
+
+	/// <summary>
+	/// A copy of the caller's options that sends a JSON content type. Every option is carried over, so the retry,
+	/// User-Agent and logging settings apply to these clients too; read-only stays live through ReadOnlySource.
+	/// </summary>
+	internal static CiscoClientOptions WithJsonContentType(CiscoClientOptions options) => new()
+	{
+		Token = options.Token,
+		ClientId = options.ClientId,
+		ClientSecret = options.ClientSecret,
+		MaxAttemptCount = options.MaxAttemptCount,
+		RetryDelay = options.RetryDelay,
+		OnErrorEnsureRequestResponseHeadersLogged = options.OnErrorEnsureRequestResponseHeadersLogged,
+		HttpClientTimeoutSeconds = options.HttpClientTimeoutSeconds,
+		ClientCredentialsNotSupported = options.ClientCredentialsNotSupported,
+		UserAgent = options.UserAgent,
+		RetryInvalidClientTokenErrors = options.RetryInvalidClientTokenErrors,
+		RetryInvalidClientTokenErrorsMaxAttemptCount = options.RetryInvalidClientTokenErrorsMaxAttemptCount,
+		RetryInvalidClientTokenErrorsRetryDelay = options.RetryInvalidClientTokenErrorsRetryDelay,
+		ReadOnlySource = options,
+		UseJsonContentType = true,
+	};
 
 	internal static RefitSettings CreateRefitSettings() => new()
 	{
