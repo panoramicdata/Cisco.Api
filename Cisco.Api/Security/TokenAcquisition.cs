@@ -25,12 +25,7 @@ internal static class TokenAcquisition
 
 		while (true)
 		{
-			using var httpClient = getHttpClient();
-			// The token request carries the same User-Agent as the API requests it authorises.
-			if (options.UserAgent is not null)
-			{
-				httpClient.DefaultRequestHeaders.Add("User-Agent", options.UserAgent);
-			}
+			using var httpClient = CreateHttpClient(getHttpClient, options);
 
 			HttpResponseMessage? httpResponseMessage = null;
 			try
@@ -48,7 +43,15 @@ internal static class TokenAcquisition
 				continue;
 			}
 
-			var accessTokenResponse = await HandlerSupport.DeserializeTokenResponseAsync(httpResponseMessage, cancellationToken).ConfigureAwait(false);
+			var contents = await httpResponseMessage.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+			var accessTokenResponse = HandlerSupport.TryDeserializeTokenResponse(contents);
+			if (accessTokenResponse is null)
+			{
+				attemptCount++;
+				await RetryNonJsonAsync(logger, options, HandlerSupport.DescribeNonJsonResponse(httpResponseMessage, contents), attemptCount, cancellationToken).ConfigureAwait(false);
+				continue;
+			}
+
 			if (accessTokenResponse.Error is null)
 			{
 				return accessTokenResponse;
@@ -130,6 +133,43 @@ internal static class TokenAcquisition
 		logger.LogFinalFailure(ex, $"GetAccessTokenAsync(): {ex.Message}", attemptCount);
 
 		throw new CiscoApiException("Timeout or transient network failure during authentication.", ex);
+	}
+
+	/// <summary>The token request carries the same User-Agent as the API requests it authorises.</summary>
+	private static HttpClient CreateHttpClient(Func<HttpClient> getHttpClient, CiscoClientOptions options)
+	{
+		var httpClient = getHttpClient();
+		if (options.UserAgent is not null)
+		{
+			httpClient.DefaultRequestHeaders.Add("User-Agent", options.UserAgent);
+		}
+
+		return httpClient;
+	}
+
+	/// <summary>A token endpoint's HTML error page is usually transient, so it is retried like a network failure.</summary>
+	private static async Task RetryNonJsonAsync(
+		ILogger logger,
+		CiscoClientOptions options,
+		string description,
+		int attemptCount,
+		CancellationToken cancellationToken)
+	{
+		var message = $"Token endpoint did not return JSON: {description}";
+		if (attemptCount < options.MaxAttemptCount)
+		{
+			logger.LogWarning("GetAccessTokenAsync(): {Message}; attempt {AttemptCount}/{MaxAttemptCount}, retrying...",
+				message,
+				attemptCount,
+				options.MaxAttemptCount);
+
+			await Task.Delay(options.RetryDelay, cancellationToken).ConfigureAwait(false);
+			return;
+		}
+
+		logger.LogFinalFailure(null, $"GetAccessTokenAsync(): {message}", attemptCount);
+
+		throw new CiscoApiException(message);
 	}
 
 	private static async Task<bool> RetryInvalidClientAsync(
