@@ -22,10 +22,11 @@ internal abstract partial class CustomHttpClientHandler
 		{
 			return (await base.SendAsync(attemptRequest, cancellationToken).ConfigureAwait(false), attemptCount);
 		}
-		catch (Exception ex)
+		// A cancelled token is HttpClient's timeout or the caller: retrying on it fails at once, so let it through.
+		catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
 		{
 			attemptCount++;
-			if (await TryRetryAsync(attemptCount, CancellationToken.None).ConfigureAwait(false))
+			if (await TryRetryAsync(attemptCount, cancellationToken).ConfigureAwait(false))
 			{
 				return (null, attemptCount);
 			}
@@ -49,7 +50,7 @@ internal abstract partial class CustomHttpClientHandler
 	{
 		if (httpResponseMessage.StatusCode == HttpStatusCode.TooManyRequests)
 		{
-			return await RetryAfterRateLimitAsync(attemptCount).ConfigureAwait(false);
+			return await RetryAfterRateLimitAsync(attemptCount, cancellationToken).ConfigureAwait(false);
 		}
 
 		if (!IsTransientStatusCode(httpResponseMessage.StatusCode))
@@ -60,10 +61,10 @@ internal abstract partial class CustomHttpClientHandler
 		return await RetryAfterTransientFailureAsync(message, request, attemptCount, cancellationToken).ConfigureAwait(false);
 	}
 
-	private async Task<bool> RetryAfterRateLimitAsync(int[] attemptCount)
+	private async Task<bool> RetryAfterRateLimitAsync(int[] attemptCount, CancellationToken cancellationToken)
 	{
 		++attemptCount[0];
-		return await TryRetryAsync(attemptCount[0], CancellationToken.None).ConfigureAwait(false);
+		return await TryRetryAsync(attemptCount[0], cancellationToken).ConfigureAwait(false);
 	}
 
 	private async Task<bool> RetryAfterTransientFailureAsync(
@@ -73,7 +74,7 @@ internal abstract partial class CustomHttpClientHandler
 		CancellationToken cancellationToken)
 	{
 		++attemptCount[0];
-		if (!await TryRetryAsync(attemptCount[0], CancellationToken.None).ConfigureAwait(false))
+		if (!await TryRetryAsync(attemptCount[0], cancellationToken).ConfigureAwait(false))
 		{
 			return false;
 		}

@@ -20,13 +20,14 @@ internal abstract partial class CustomFastUmbrellaHttpClientHandler
 		{
 			return (await base.SendAsync(attemptRequest, cancellationToken).ConfigureAwait(false), attemptCount);
 		}
-		catch (Exception ex)
+		// A cancelled token is HttpClient's timeout or the caller: retrying on it fails at once, so let it through.
+		catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
 		{
 			attemptCount++;
 			if (attemptCount < Options.MaxAttemptCount)
 			{
 				_logger.LogWarning("Attempt {AttemptCount}/{MaxAttemptCount} failed, retrying...", attemptCount, Options.MaxAttemptCount);
-				await Task.Delay(Options.RetryDelay, CancellationToken.None).ConfigureAwait(false);
+				await Task.Delay(Options.RetryDelay, cancellationToken).ConfigureAwait(false);
 				return (null, attemptCount);
 			}
 
@@ -51,7 +52,7 @@ internal abstract partial class CustomFastUmbrellaHttpClientHandler
 	{
 		if (httpResponseMessage.StatusCode == HttpStatusCode.TooManyRequests)
 		{
-			return await RetryAfterRateLimitAsync(httpResponseMessage, attemptCount).ConfigureAwait(false);
+			return await RetryAfterRateLimitAsync(httpResponseMessage, attemptCount, cancellationToken).ConfigureAwait(false);
 		}
 
 		if (!IsTransientStatusCode(httpResponseMessage.StatusCode))
@@ -68,7 +69,7 @@ internal abstract partial class CustomFastUmbrellaHttpClientHandler
 			cancellationToken).ConfigureAwait(false);
 	}
 
-	private async Task<bool> RetryAfterRateLimitAsync(HttpResponseMessage response, int[] attemptCount)
+	private async Task<bool> RetryAfterRateLimitAsync(HttpResponseMessage response, int[] attemptCount, CancellationToken cancellationToken)
 	{
 		if (++attemptCount[0] >= Options.MaxAttemptCount)
 		{
@@ -79,7 +80,7 @@ internal abstract partial class CustomFastUmbrellaHttpClientHandler
 		_logger.LogWarning(
 			"Attempt {AttemptCount}/{MaxAttemptCount} failed due to a 429, retrying in {RetryDelay}...",
 			attemptCount[0], Options.MaxAttemptCount, retryDelay);
-		await Task.Delay(retryDelay, CancellationToken.None).ConfigureAwait(false);
+		await Task.Delay(retryDelay, cancellationToken).ConfigureAwait(false);
 		return true;
 	}
 
@@ -104,7 +105,7 @@ internal abstract partial class CustomFastUmbrellaHttpClientHandler
 		}
 
 		_logger.LogWarning("Attempt {AttemptCount}/{MaxAttemptCount} failed, retrying...", attemptCount[0], Options.MaxAttemptCount);
-		await Task.Delay(Options.RetryDelay, CancellationToken.None).ConfigureAwait(false);
+		await Task.Delay(Options.RetryDelay, cancellationToken).ConfigureAwait(false);
 		return true;
 	}
 }
