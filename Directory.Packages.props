@@ -6,7 +6,7 @@
   <ItemGroup>
     <!-- Cisco.Api -->
     <PackageVersion Include="Microsoft.Extensions.Logging" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.100" />
+    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.101" />
     <PackageVersion Include="Nerdbank.GitVersioning" Version="3.10.94" />
     <PackageVersion Include="refit" Version="17.1.0" />
     <PackageVersion Include="Refit.Newtonsoft.Json" Version="17.1.0" />
